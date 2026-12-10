@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from agent.i18n import t
 from gateway.platforms.event import MessageEvent
+from gateway.private_notice import reply_to_sender_only
 from hermes_cli.config import atomic_config_write
 from utils import base_url_host_matches
 
@@ -606,7 +607,7 @@ class GatewayModelCommandsMixin:
         if (runtime_args := runtime_flag_args(event.get_command_args())) is not None:
             # The access gate admitted /model; the runtime write is its own ``model-runtime`` permission.
             if event.source is not None and (denied := self._check_slash_access(event.source, "model-runtime")):
-                return await self._sender_only_reply(event.source, denied)
+                return await reply_to_sender_only(self, event.source, denied)
             return await self._handle_codex_runtime_command(event, args=runtime_args)
         async with self._model_switch_lock():
             return await self._handle_model_command_locked(event)

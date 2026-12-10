@@ -21,6 +21,7 @@ from typing import Optional, Tuple
 
 from agent.i18n import t
 from gateway.platforms.event import MessageEvent
+from gateway.private_notice import reply_to_sender_only
 from gateway.run_compression_hold import hold_for_inflight_compression
 from gateway.session import SessionSource, build_session_context
 
@@ -314,7 +315,7 @@ class GatewayInboundHooksMixin:
             # registry) would otherwise reach this dispatch sink unchecked. (#44727)
             _denied = self._check_slash_access(source, command.lower())  # the allowlist is stored lowercase
             if _denied is not None:
-                return True, await self._sender_only_reply(source, _denied), command
+                return True, await reply_to_sender_only(self, source, _denied), command
             qtype = qcmd.get("type")
             if qtype == "exec":
                 exec_cmd = qcmd.get("command", "")
@@ -366,7 +367,7 @@ class GatewayInboundHooksMixin:
                 if plugin_handler:
                     # The early gate only knows exact names: gate the registered one `/my-tool` resolved to.
                     if (denied := self._check_slash_access(source, registered)) is not None:
-                        return True, await self._sender_only_reply(source, denied), command
+                        return True, await reply_to_sender_only(self, source, denied), command
                     return True, await self._hm_run_plugin_handler(plugin_handler, event, source), command
             except Exception as e:
                 logger.warning("Plugin command dispatch failed: %s", e, exc_info=True)

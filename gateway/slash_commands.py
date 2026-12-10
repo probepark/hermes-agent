@@ -25,6 +25,7 @@ from gateway.chat_mute import any_mutes, clear_chat_mute, event_muted, format_re
 from gateway.config import HomeChannel, Platform, PlatformConfig, persist_home_channel
 from gateway.platforms.base import BasePlatformAdapter, EphemeralReply
 from gateway.platforms.event import MessageEvent
+from gateway.private_notice import reply_to_sender_only
 from gateway.session import AsyncSessionStore, is_single_principal_session
 from gateway.session_transcript import TranscriptReadError
 from gateway.slash_commands_goals import GatewayGoalCommandsMixin
@@ -1342,7 +1343,7 @@ class GatewaySlashCommandsMixin(
         session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.approval_expired", "gateway.approve.no_pending", resolve_all="all" in args)
         if refused:
-            return await self._sender_only_reply(event.source, stale)
+            return await reply_to_sender_only(self, event.source, stale)
         if stale:
             return stale
         choices = {_APPROVE_CHOICE_BY_ARG[a] for a in args if a in _APPROVE_CHOICE_BY_ARG}
@@ -1371,7 +1372,7 @@ class GatewaySlashCommandsMixin(
         session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.deny.stale", "gateway.deny.no_pending", resolve_all=resolve_all, choice="deny")
         if refused:
-            return await self._sender_only_reply(event.source, stale)
+            return await reply_to_sender_only(self, event.source, stale)
         if stale:
             return stale
         reason = (raw_args[len(tokens[0]):].strip() if resolve_all else raw_args)[:280].strip()

@@ -23,6 +23,7 @@ from agent.i18n import t
 from gateway.config import Platform
 from gateway.inbound_reply_context import reply_pointer
 from gateway.platforms.event import MessageEvent, MessageType, clean_attachment_filename
+from gateway.private_notice import reply_to_sender_only
 from gateway.run_busy import approval_input_words
 from gateway.run_inbound_media import record_vision_note, rehome_inbound_media
 from gateway.run_inbound_reaped import evict_if_reaped, evict_reaped_agent_off_loop, reaped_session_id
@@ -661,7 +662,7 @@ class GatewayInboundMixin(
             # just because an agent is busy. /help and /whoami are the always-allowed floor.
             _denied = await self._slash_access_reply(source, _cmd_def_inner.name, event.get_command_args() or "")
             if _denied is not None:
-                return True, await self._sender_only_reply(source, _denied)
+                return True, await reply_to_sender_only(self, source, _denied)
             if _cmd_def_inner.name in ("stop", "new"):
                 self._hm_drop_held_input(event)  # before the fence: a burst flushing later would pass it
                 await self._hm_stop_owner_turn(_quick_key)
@@ -937,7 +938,7 @@ class GatewayInboundMixin(
         # /help, /whoami floor. Plain chat is never gated.
         _denied = await self._slash_access_reply(source, canonical, event.get_command_args() or "")
         if _denied is not None:
-            return True, await self._sender_only_reply(source, _denied), command, canonical
+            return True, await reply_to_sender_only(self, source, _denied), command, canonical
 
         _handled, _result, new_command = await self._hm_command_hooks(
             event, source, _quick_key, command, canonical

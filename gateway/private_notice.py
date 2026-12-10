@@ -40,3 +40,20 @@ async def send_private_in_shared_chat(
         logger.debug("Private notice failed; falling back to the chat", exc_info=True)
         return False
     return bool(getattr(result, "success", False))
+
+
+async def reply_to_sender_only(runner: Any, source: Any, text: str) -> Optional[str]:
+    """``text`` sent to ``source``'s sender alone in a shared chat, else returned for the caller's
+    public reply. WHY: a refusal is the caller's business — the Stop button in a shared channel
+    must not post "/stop is admin-only here" to everyone — so it goes to that member only where
+    the adapter can address one (Slack ``chat.postEphemeral``), and stays a normal public reply
+    everywhere else. None means it was delivered privately: the caller sends nothing more."""
+    delivered = await send_private_in_shared_chat(
+        runner._delivery_adapter_for(source),
+        chat_type=getattr(source, "chat_type", None),
+        chat_id=getattr(source, "chat_id", None),
+        user_id=getattr(source, "user_id", None),
+        content=text,
+        metadata=runner._thread_metadata_for_source(source),
+    )
+    return None if delivered else text

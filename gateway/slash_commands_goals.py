@@ -8,6 +8,7 @@ from typing import Optional
 
 from agent.i18n import t
 from gateway.platforms.event import MessageEvent, MessageType
+from gateway.private_notice import reply_to_sender_only
 
 # Log-record parity with gateway/run.py and the origin module.
 logger = logging.getLogger("gateway.run")
@@ -38,7 +39,7 @@ class GatewayGoalCommandsMixin:
         # The access gate admitted /goal; its criteria forms also need their own ``goal-add`` permission.
         if (event.source is not None and is_subgoal_form(event.get_command_args() or "")
                 and (denied := self._check_slash_access(event.source, "goal-add"))):
-            return await self._sender_only_reply(event.source, denied)
+            return await reply_to_sender_only(self, event.source, denied)
 
         mgr, _session_entry = await self._get_goal_manager_for_event(event)
         if mgr is None:

@@ -1463,23 +1463,6 @@ class GatewayBusySessionMixin:
         denials = [self._check_slash_access(source, key) for key in invocation_keys(canonical, args)]
         return None if None in denials else denials[0]
 
-    async def _sender_only_reply(self, source: SessionSource, text: str) -> Optional[str]:
-        """``text`` sent to ``source``'s sender alone in a shared chat, else returned for the caller's
-        public reply. WHY: a refusal is the caller's business — the Stop button in a shared channel
-        must not post "/stop is admin-only here" to everyone — so it goes to that member only where
-        the adapter can address one (Slack ``chat.postEphemeral``), and stays a normal public reply
-        everywhere else. None means it was delivered privately: the caller sends nothing more."""
-        from gateway.private_notice import send_private_in_shared_chat
-        delivered = await send_private_in_shared_chat(
-            self._delivery_adapter_for(source),
-            chat_type=getattr(source, "chat_type", None),
-            chat_id=getattr(source, "chat_id", None),
-            user_id=getattr(source, "user_id", None),
-            content=text,
-            metadata=self._thread_metadata_for_source(source),
-        )
-        return None if delivered else text
-
     def _same_chat_runs(self, source: SessionSource, own_key: str) -> list[tuple[str, str, str]]:
         """``(key, chat_type, tail)`` for every OTHER running turn in the caller's chat (``tail`` is
         the key text after the chat id, ``""`` when the key ends there).
