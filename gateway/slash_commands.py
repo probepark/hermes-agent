@@ -1310,11 +1310,13 @@ class GatewaySlashCommandsMixin(
 
     def _blocking_approval_or_stale(self, event: MessageEvent, stale_key: str, none_key: str,
                                     resolve_all: bool = False, choice: str = "once"):
-        """``(session_key, None, request_ids)`` when an agent thread is blocked on approval and the
-        sender may answer the approvals this command selects (*choice* names its ``/approve`` or
+        """``(session_key, None, request_ids, False)`` when an agent thread is blocked on approval and
+        the sender may answer the approvals this command selects (*choice* names its ``/approve`` or
         ``/deny`` for the chat's slash policy: the bare-word "always" lands here without dispatch's
-        gate), else ``(session_key, reply, [])``.
-        A pending-approvals entry with no blocked thread is a stale prompt: drop it and say so."""
+        gate), else ``(session_key, reply, [], refused)``.
+        A pending-approvals entry with no blocked thread is a stale prompt: drop it and say so.
+        ``refused`` marks a refusal the sender alone should hear (a shared chat's other members did
+        not ask for it); stale / no-pending text stays a normal public reply."""
         from approval.gate import has_blocking_approval
         session_key = self._session_key_for_source(event.source)
         if has_blocking_approval(session_key):
@@ -1324,12 +1326,12 @@ class GatewaySlashCommandsMixin(
             ids, requester = answerable_request_ids(
                 session_key, event.sender_id(), resolve_all=resolve_all, choice=choice,
                 admin_ids=policy_for_runner_source(self, event.source), admitted=answer_admitted(event))
-            return (session_key, refusal_text(requester), []) if requester else (session_key, None, ids)
+            return (session_key, refusal_text(requester), [], True) if requester else (session_key, None, ids, False)
         _approval_state = self._peek_session_state(session_key)
         if _approval_state is not None and _approval_state.persistent.approvals is not None:
             _approval_state.persistent.approvals = None
-            return session_key, t(stale_key), []
-        return session_key, t(none_key), []
+            return session_key, t(stale_key), [], False
+        return session_key, t(none_key), [], False
 
     async def _handle_approve_command(self, event: MessageEvent) -> Optional[str]:
         """Handle /approve — unblock waiting agent thread(s). They block inside approval/gate.py;
@@ -1337,8 +1339,10 @@ class GatewaySlashCommandsMixin(
         from approval.gate import resolve_gateway_approval
         # Args: "all", "all session", "all always", "session", "always" ("always" beats "session").
         args = event.get_command_args().strip().lower().split()
-        session_key, stale, request_ids = self._blocking_approval_or_stale(
+        session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.approval_expired", "gateway.approve.no_pending", resolve_all="all" in args)
+        if refused:
+            return await self._sender_only_reply(event.source, stale)
         if stale:
             return stale
         choices = {_APPROVE_CHOICE_BY_ARG[a] for a in args if a in _APPROVE_CHOICE_BY_ARG}
@@ -1351,7 +1355,7 @@ class GatewaySlashCommandsMixin(
         logger.info("User approved %d dangerous command(s) via /approve (%s)", count, choice)
         return await self._deliver_approval_confirmation(event, confirmation_text, "approve")
 
-    async def _handle_deny_command(self, event: MessageEvent) -> str:
+    async def _handle_deny_command(self, event: MessageEvent) -> Optional[str]:
         """Handle /deny — reject pending dangerous command(s) with a definitive BLOCKED result, as in
         the CLI. ``/deny`` denies the oldest; ``/deny all`` denies everything.
 
@@ -1364,8 +1368,10 @@ class GatewaySlashCommandsMixin(
         raw_args = event.get_command_args().strip()
         tokens = raw_args.split()
         resolve_all = bool(tokens) and tokens[0].lower() == "all"
-        session_key, stale, request_ids = self._blocking_approval_or_stale(
+        session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.deny.stale", "gateway.deny.no_pending", resolve_all=resolve_all, choice="deny")
+        if refused:
+            return await self._sender_only_reply(event.source, stale)
         if stale:
             return stale
         reason = (raw_args[len(tokens[0]):].strip() if resolve_all else raw_args)[:280].strip()

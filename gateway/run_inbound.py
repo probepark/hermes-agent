@@ -661,7 +661,7 @@ class GatewayInboundMixin(
             # just because an agent is busy. /help and /whoami are the always-allowed floor.
             _denied = await self._slash_access_reply(source, _cmd_def_inner.name, event.get_command_args() or "")
             if _denied is not None:
-                return True, _denied
+                return True, await self._sender_only_reply(source, _denied)
             if _cmd_def_inner.name in ("stop", "new"):
                 self._hm_drop_held_input(event)  # before the fence: a burst flushing later would pass it
                 await self._hm_stop_owner_turn(_quick_key)
@@ -937,7 +937,7 @@ class GatewayInboundMixin(
         # /help, /whoami floor. Plain chat is never gated.
         _denied = await self._slash_access_reply(source, canonical, event.get_command_args() or "")
         if _denied is not None:
-            return True, _denied, command, canonical
+            return True, await self._sender_only_reply(source, _denied), command, canonical
 
         _handled, _result, new_command = await self._hm_command_hooks(
             event, source, _quick_key, command, canonical

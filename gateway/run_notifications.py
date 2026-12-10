@@ -1742,15 +1742,31 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         return session_key in (getattr(adapter, "_active_sessions", None) or {})
 
     async def _send_watcher_message(self, platform_name: str, chat_id, thread_id, message_text: str, watcher: dict) -> None:
+        """Push one background-process notice, privately to the requester in a shared chat where the
+        platform can address one member, else to the channel as before.
+
+        The notice carries a command line and output tail for one person; posted into a group it
+        shows everyone. ``watchers`` from a spawn carry ``user_id`` (``HERMES_SESSION_USER_ID``) but
+        no ``chat_type`` (``_ROUTING_FIELDS`` has none), so the chat type comes from the persisted
+        origin the same event routes through."""
+        from gateway.private_notice import send_private_in_shared_chat
         from gateway.run import _non_conversational_metadata
         source = await asyncio.to_thread(self._build_process_event_source, watcher)
         adapter = self._resolve_injection_adapter(platform_name, source)
         if adapter and chat_id:
             with _log_suppressed(logging.ERROR, "Watcher delivery error: %s"):
                 send_meta = {"thread_id": thread_id} if thread_id else None
-                await adapter.send(
-                    chat_id, message_text, metadata=_non_conversational_metadata(send_meta, platform=platform_name),
-                )
+                metadata = _non_conversational_metadata(send_meta, platform=platform_name)
+                if await send_private_in_shared_chat(
+                    adapter,
+                    chat_type=watcher.get("chat_type") or getattr(source, "chat_type", None),
+                    chat_id=chat_id,
+                    user_id=watcher.get("user_id") or getattr(source, "user_id", None),
+                    content=message_text,
+                    metadata=metadata,
+                ):
+                    return
+                await adapter.send(chat_id, message_text, metadata=metadata)
 
     @staticmethod
     def _build_process_completion_event(watcher: dict, session, session_id: str) -> dict:

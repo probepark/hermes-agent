@@ -314,7 +314,7 @@ class GatewayInboundHooksMixin:
             # registry) would otherwise reach this dispatch sink unchecked. (#44727)
             _denied = self._check_slash_access(source, command.lower())  # the allowlist is stored lowercase
             if _denied is not None:
-                return True, _denied, command
+                return True, await self._sender_only_reply(source, _denied), command
             qtype = qcmd.get("type")
             if qtype == "exec":
                 exec_cmd = qcmd.get("command", "")
@@ -366,7 +366,7 @@ class GatewayInboundHooksMixin:
                 if plugin_handler:
                     # The early gate only knows exact names: gate the registered one `/my-tool` resolved to.
                     if (denied := self._check_slash_access(source, registered)) is not None:
-                        return True, denied, command
+                        return True, await self._sender_only_reply(source, denied), command
                     return True, await self._hm_run_plugin_handler(plugin_handler, event, source), command
             except Exception as e:
                 logger.warning("Plugin command dispatch failed: %s", e, exc_info=True)
