@@ -1082,12 +1082,16 @@ def _cached_platform_map(values: Any) -> dict[str, frozenset[str]] | None:
 
 def _nowait_plugin_set(cache_field: str, live: Callable[[PluginManager], Any], parse: Callable[[Any], Any] = _cached_str_set):
     """Shared body of the ``*_nowait`` probes: live registry, else last launch's cache (``parse`` gives
-    None for a malformed field), else block."""
+    None for a malformed field), else block. The live read waits out a forced sweep in flight: that sweep
+    sets ``_discovered`` before it unloads every plugin, so a read at its midpoint would see none."""
     manager = get_plugin_manager()
     t = _background_discovery_thread
     in_flight = t is not None and t.is_alive()
     if manager._discovered and not in_flight:
-        return live(manager)
+        if in_plugin_load_worker():  # the sweep's own worker: its parent holds the lock
+            return live(manager)
+        with manager._discovery_lock:
+            return live(manager)
     if in_flight:
         with suppress(Exception):
             blob = json.loads(_plugin_toolset_keys_cache_path().read_text(encoding="utf-8-sig"))
