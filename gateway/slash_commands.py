@@ -1539,13 +1539,15 @@ class GatewaySlashCommandsMixin(
 
     def _blocking_approval_or_stale(self, event: MessageEvent, stale_key: str, none_key: str,
                                     resolve_all: bool = False, choice: str = "once", target: str | None = None):
-        """``(session_key, None, request_ids)`` when an agent thread is blocked on approval and the
-        sender may answer the approvals this command selects (*choice* names its ``/approve`` or
+        """``(session_key, None, request_ids, False)`` when an agent thread is blocked on approval and
+        the sender may answer the approvals this command selects (*choice* names its ``/approve`` or
         ``/deny`` for the chat's slash policy: the bare-word "always" lands here without dispatch's
-        gate), else ``(session_key, reply, [])``. Which ones: ``approval.schedule_card.typed_answer_targets``
+        gate), else ``(session_key, reply, [], refused)``. Which ones: ``approval.schedule_card.typed_answer_targets``
         (*target* ``jobs`` / ``command``); an approve naming no card while a command and a job suggestion both
         wait answers nothing and asks which one.
-        A pending-approvals entry with no blocked thread is a stale prompt: drop it and say so."""
+        A pending-approvals entry with no blocked thread is a stale prompt: drop it and say so.
+        ``refused`` marks a refusal the sender alone should hear (a shared chat's other members did
+        not ask for it); stale / no-pending text stays a normal public reply."""
         from approval.gate import has_blocking_approval
         from approval.schedule_card import has_required_approval, typed_answer_targets
         session_key = self._session_key_for_source(event.source)
@@ -1556,22 +1558,22 @@ class GatewaySlashCommandsMixin(
             targets = typed_answer_targets(session_key, target=target, resolve_all=resolve_all, approve=choice != "deny")
             if targets is None:
                 if not has_required_approval(session_key):
-                    return session_key, t("gateway.approve.suggestion_waiting"), []
-                return session_key, t("gateway.approve.choose_card"), []
+                    return session_key, t("gateway.approve.suggestion_waiting"), [], False
+                return session_key, t("gateway.approve.choose_card"), [], False
             ids = []
             for request_id in targets:
                 picked, requester = answerable_request_ids(
                     session_key, event.sender_id(), request_id=request_id, choice=choice,
                     admin_ids=policy_for_runner_source(self, event.source), admitted=answer_admitted(event))
                 if requester:
-                    return session_key, refusal_text(requester), []
+                    return session_key, refusal_text(requester), [], True
                 ids += picked
-            return (session_key, None, ids) if ids else (session_key, t(none_key), [])
+            return (session_key, None, ids, False) if ids else (session_key, t(none_key), [], False)
         _approval_state = self._peek_session_state(session_key)
         if _approval_state is not None and _approval_state.persistent.approvals is not None:
             _approval_state.persistent.approvals = None
-            return session_key, t(stale_key), []
-        return session_key, t(none_key), []
+            return session_key, t(stale_key), [], False
+        return session_key, t(none_key), [], False
 
     async def _handle_approve_command(self, event: MessageEvent) -> Optional[str]:
         """Handle /approve — unblock waiting agent thread(s). They block inside approval/gate.py;
@@ -1590,9 +1592,11 @@ class GatewaySlashCommandsMixin(
         named |= {word for word in _ANSWER_TARGETS if word in args}
         if len(named) > 1:  # one answer, one card
             return t("gateway.approve.choose_card")
-        session_key, stale, request_ids = self._blocking_approval_or_stale(
+        session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.approval_expired", "gateway.approve.no_pending", resolve_all="all" in args,
             target=next(iter(named), None))
+        if refused:
+            return await self._sender_only_reply(event.source, stale)
         if stale:
             return stale
         choices = {_APPROVE_CHOICE_BY_ARG[a] for a in args if a in _APPROVE_CHOICE_BY_ARG}
@@ -1620,7 +1624,7 @@ class GatewaySlashCommandsMixin(
         logger.info("User approved %d dangerous command(s) via /approve (%s)", count, choice)
         return await self._deliver_approval_confirmation(event, confirmation_text, "approve")
 
-    async def _handle_deny_command(self, event: MessageEvent) -> str:
+    async def _handle_deny_command(self, event: MessageEvent) -> Optional[str]:
         """Handle /deny — reject pending dangerous command(s) with a definitive BLOCKED result, as in
         the CLI. ``/deny`` denies the oldest; ``/deny all`` denies everything.
 
@@ -1638,9 +1642,11 @@ class GatewaySlashCommandsMixin(
         lead = tokens[:2] if resolve_all else tokens[:1]
         target = lead[-1].lower() if lead and lead[-1].lower() in _ANSWER_TARGETS else None
         jobs = target is not None
-        session_key, stale, request_ids = self._blocking_approval_or_stale(
+        session_key, stale, request_ids, refused = self._blocking_approval_or_stale(
             event, "gateway.deny.stale", "gateway.deny.no_pending", resolve_all=resolve_all, choice="deny",
             target=target)
+        if refused:
+            return await self._sender_only_reply(event.source, stale)
         if stale:
             return stale
         for word in lead[:len(lead) if jobs else int(resolve_all)]:  # what selected the card is no reason
