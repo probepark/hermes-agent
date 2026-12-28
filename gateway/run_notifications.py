@@ -27,7 +27,6 @@ from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionEntry, SessionSource, SessionStore
 from gateway.session_detached import batch_admission_route, detached_session_id, follow_detached_pin
 from gateway.session_local_recovery import restore_completion_route
-from gateway.session_private_reply import send_result_notice
 from gateway.run_profile_home import completion_event_scope_or_refuse
 from gateway.run_shutdown import _delivery_target_key, _log_suppressed, _notice_target_key, _send_error, _send_failed
 from gateway.run_notifications_update import GatewayUpdateNotificationsMixin
@@ -1754,36 +1753,12 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         return session_key in (getattr(adapter, "_active_sessions", None) or {})
 
     async def _send_watcher_message(self, platform_name: str, chat_id, thread_id, message_text: str, watcher: dict) -> None:
-        """Push one background-process notice, privately to the requester in a shared chat where the
-        platform can address one member, else to the channel as before.
-
-        An explicit ``private_to`` (work a private turn left running) goes through
-        ``send_result_notice`` and never falls back to the channel. Otherwise the notice carries a
-        command line and output tail for one person; posted into a group it shows everyone, so a
-        shared chat whose platform can address one member (Slack ``chat.postEphemeral``) gets it
-        privately, and a DM, unsupported platform or failed private send keeps the public post.
-        ``watchers`` from a spawn carry ``user_id`` (``HERMES_SESSION_USER_ID``) but no ``chat_type``
-        (``_ROUTING_FIELDS`` has none), so the chat type comes from the persisted origin the same
-        event routes through."""
-        from gateway.private_notice import send_private_in_shared_chat
-        from gateway.run import _non_conversational_metadata
+        from gateway.private_notice import send_watcher_notice
         source = await asyncio.to_thread(self._build_process_event_source, watcher)
         adapter = self._resolve_injection_adapter(platform_name, source)
         if adapter and chat_id:
             with _log_suppressed(logging.ERROR, "Watcher delivery error: %s"):
-                send_meta = {"thread_id": thread_id} if thread_id else None
-                metadata = _non_conversational_metadata(send_meta, platform=platform_name)
-                private_to = watcher.get("private_to")
-                if not private_to and await send_private_in_shared_chat(
-                    adapter,
-                    chat_type=watcher.get("chat_type") or getattr(source, "chat_type", None),
-                    chat_id=chat_id,
-                    user_id=watcher.get("user_id") or getattr(source, "user_id", None),
-                    content=message_text,
-                    metadata=metadata,
-                ):
-                    return
-                await send_result_notice(adapter, source, private_to, chat_id, message_text, metadata=metadata)
+                await send_watcher_notice(adapter, source, watcher, chat_id, thread_id, message_text, platform_name)
 
     @staticmethod
     def _build_process_completion_event(watcher: dict, session, session_id: str) -> dict:

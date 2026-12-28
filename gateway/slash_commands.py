@@ -25,6 +25,7 @@ from gateway.chat_mute import any_mutes, clear_chat_mute, event_muted, format_re
 from gateway.config import HomeChannel, Platform, PlatformConfig, persist_home_channel
 from gateway.platforms.base import BasePlatformAdapter, EphemeralReply, is_schedule_kind
 from gateway.platforms.event import MessageEvent
+from gateway.private_notice import reply_to_sender_only
 from gateway.session import AsyncSessionStore, is_single_principal_session
 from gateway.session_detached import chat_running_key
 from gateway.session_transcript import TranscriptReadError
@@ -1596,7 +1597,7 @@ class GatewaySlashCommandsMixin(
             event, "gateway.approval_expired", "gateway.approve.no_pending", resolve_all="all" in args,
             target=next(iter(named), None))
         if refused:
-            return await self._sender_only_reply(event.source, stale)
+            return await reply_to_sender_only(self, event.source, stale)
         if stale:
             return stale
         choices = {_APPROVE_CHOICE_BY_ARG[a] for a in args if a in _APPROVE_CHOICE_BY_ARG}
@@ -1646,7 +1647,7 @@ class GatewaySlashCommandsMixin(
             event, "gateway.deny.stale", "gateway.deny.no_pending", resolve_all=resolve_all, choice="deny",
             target=target)
         if refused:
-            return await self._sender_only_reply(event.source, stale)
+            return await reply_to_sender_only(self, event.source, stale)
         if stale:
             return stale
         for word in lead[:len(lead) if jobs else int(resolve_all)]:  # what selected the card is no reason
