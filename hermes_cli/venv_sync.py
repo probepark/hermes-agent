@@ -567,8 +567,8 @@ def _is_managed_worker_launch() -> bool:
 
     That worker freezes its session config (``agent.safe_worker_policy``) before any module in
     ``_RUNTIME_IMPORTS`` (``hermes_cli.env_loader``, ``hermes_cli.config``) may load, and the
-    in-process currency check imports them to read the config backend, so its boot asks the
-    PM worker instead. The gateway spawns it only as ``-m`` (``gateway.session_managed_worker``).
+    in-process currency check imports them to read the config backend, so launch preparation
+    skips the currency probe. The gateway spawns it only as ``-m`` (``gateway.session_managed_worker``).
     """
     import sys
 
@@ -587,9 +587,10 @@ def _launch_venv_is_current(root: Path) -> bool:
     stay loaded: they are what activation selects a moment later, and evicting a C extension
     such as ``_ruamel_yaml`` breaks its re-import (every C parse then fails and re-reads pure).
     A stale verdict either relaunches into a fresh process or, with no repair to run, boots the
-    generation it imported from; a generation built for another Python, a managed-worker boot
-    that must bind its policy before runtime imports, or one that cannot import the checker,
-    asks the worker. Only a current verdict answered here is kept, for :func:`check_runtime`.
+    generation it imported from; a generation built for another Python or one that cannot
+    import the checker asks the worker. Managed-worker launch preparation skips this check;
+    a direct call for that launch still asks the worker. Only a current verdict answered
+    here is kept, for :func:`check_runtime`.
     """
     import pm
 
@@ -685,7 +686,8 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
 
     root = Path(project_root).resolve()
     # sys.argv[0] is this process's script identity; *argv* carries only the command.
-    if _is_tail_script(root, sys.argv[0]):
+    # The gateway already prepared the interpreter it gives its per-turn worker.
+    if _is_tail_script(root, sys.argv[0]) or _is_managed_worker_launch():
         return None
 
     from hermes_cli._parser import command_argv

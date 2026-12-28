@@ -1,7 +1,7 @@
 """Regression tests for #172490: managed_worker must bind policy before runtime imports.
 
-Importing ``agent.managed_worker`` runs ``hermes_bootstrap`` -> ``prepare_launch`` ->
-``_launch_venv_is_current``. The in-process currency check introduced in #171956 imports
+Importing ``agent.managed_worker`` runs ``hermes_bootstrap`` -> ``prepare_launch``.
+The in-process currency check introduced in #171956 imports
 ``hermes_cli.env_loader`` (via ``config_backend_selection.selected_backend_name`` and
 ``pm.install.venv_is_current``), which is in ``agent.safe_worker_policy._RUNTIME_IMPORTS``.
 When ``bind_worker_policy`` runs immediately afterwards, ``_bind()`` raises
@@ -35,12 +35,13 @@ sys.path.insert(0, str(repo))
 # Stage a realistic self-managed source root with a leased committed generation,
 # and intercept only the external PM worker fallback (pm.venv_is_current) and
 # activate_dependencies so we exercise the real hermes_bootstrap -> prepare_launch
-# -> _launch_venv_is_current path without spawning uv or touching the real home.
+# path without spawning uv or touching the real home.
 import pm
 from hermes_cli import _launchers
 from pm import environments
 
 worker_calls = []
+activation_calls = []
 fake_gen = root / "fake-gen"
 fake_site = fake_gen / ("Lib/site-packages" if os.name == "nt" else "lib/python3.14/site-packages")
 fake_site.mkdir(parents=True, exist_ok=True)
@@ -49,7 +50,7 @@ environments.committed_venv = lambda _root: fake_gen
 environments.venv_python_version = lambda _env: sys.version_info[:2]
 environments.site_packages = lambda _env: fake_site
 environments.owning_home_root = lambda _root: None
-environments.activate_dependencies = lambda _root: None
+environments.activate_dependencies = lambda _root: activation_calls.append(str(_root))
 _launchers.resolve_store_python = lambda _root: Path(sys.executable)
 pm.venv_is_current = lambda **kwargs: (worker_calls.append(str(kwargs.get("project_root"))), True)[1]
 
@@ -62,8 +63,7 @@ vs.publish_launchers = lambda *a, **k: None
 # prepare_launch's project_root argument through a thin wrapper.
 real_prepare_launch = vs.prepare_launch
 def staged_prepare_launch(_project_root, argv):
-    real_prepare_launch(root, argv)
-    return None
+    return real_prepare_launch(root, argv)
 vs.prepare_launch = staged_prepare_launch
 
 # Mirror `python -m agent.managed_worker` (__main__.__spec__.name == 'agent.managed_worker')
@@ -90,6 +90,7 @@ print(json.dumps({
     "leaked": leaked,
     "bind_error": bind_error,
     "worker_calls": worker_calls,
+    "activation_calls": activation_calls,
 }))
 """
 
@@ -136,7 +137,8 @@ def test_managed_worker_bootstrap_leaves_runtime_imports_unloaded(tmp_path):
     payload = json.loads(proc.stdout.splitlines()[-1])
     assert payload["leaked"] == [], f"forbidden runtime imports leaked during bootstrap: {payload['leaked']}"
     assert payload["bind_error"] is None, f"bind_worker_policy failed: {payload['bind_error']}"
-    assert payload["worker_calls"] == [str(root.resolve())]
+    assert payload["activation_calls"] == [str(repo.resolve())]
+    assert payload["worker_calls"] == []
 
 
 def test_ordinary_launch_keeps_in_process_fast_path_even_if_managed_worker_imported(tmp_path, monkeypatch):
